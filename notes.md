@@ -156,3 +156,87 @@ Crawler는 파일을 탐색 + schema와 partition 등을 추론해서 data catal
 # Iceberg
 - Table format
 - 테이블의 변경 사항과 버전을 어떻게 관리할 것인가?
+
+# Apache Spark
+- Distributed data processing engine
+- 대규모 데이터를 여러 partition으로 나누어
+  병렬 및 분산 처리할 수 있도록 지원함.
+- 여러 computing resources를 활용하여
+  single-machine의 한계를 극복할 수 있음.
+- Local mode와 cluster mode 모두 지원.
+- How does distributed computing work?
+- Driver (plan & coordinate) and Executors
+```
+              Driver
+       (Plan & Coordinate)
+                 │
+       ┌─────────┼─────────┐
+       ▼         ▼         ▼
+   Executor  Executor  Executor
+    Task 1    Task 2    Task 3
+    Task 4    Task 5    Task 6
+```
+- Driver: 전체 작업을 계획하고 task를 분배 및 관리하는 역할
+- Executor: 실제 데이터를 가지고 연산하는 역할
+- Partition: 데이터를 병렬 처리할 수 있도록 나눈 논리적인 단위
+- Task: 일반적으로 하나의 partition을 처리하는 작업 단위
+
+## Lazy Evaluation
+- 바로 Spark가 각 transformation 결과를 즉시 전부 계산하는 것이 아니라, 어떤 연산을 수행할지 계획을 세움. 그리고 action들을 호출하면 실제로 필요한 연산이 실행됨.
+- 번역하자면 지연 평가 정도? - 일단 해야 할 일을 기록해두고 실제 결과가 필요해지는 순간에 연산하는 방식
+- Pandas - Eager Execution - 각 코드가 실행될 때 해당 연산 수행
+- PySpark - Lazy Evaluation - Spark에서는 transformation을 작성하면 우선 실행 계획을 구성함. 파일 정보를 확인하는 등의 작업은 발생할 수 있지만, 각 transformation의 전체 결과를 즉시 계산하지는 않음.
+예를들어서, PySpark로 밑에 코드를 쓰면:
+```
+df = spark.read.parquet("orders.parquet")
+
+df = df.filter(df.price > 100)
+
+df = df.select("customer_id", "price")
+
+result = df.groupBy("customer_id").sum("price")
+```
+그러면 컴퓨터 안에서 이렇게 작동:
+```
+Filter           → 계획에 추가
+Select columns   → 계획에 추가
+Group by         → 계획에 추가
+                        │
+                        ▼
+               Optimized Execution Plan
+                        │
+                   result.show()
+                        │
+                        ▼
+                   실제 연산 실행
+```
+by doing this lazy evaluation, 전체 연산을 최적화할 수 있음!
+- 근데 왜 굳이 미루냐? - 전체 실행 계획을 보고, 필요한 column들을 추려낸 후에, 필요하지 않은 column들은 아예 안읽고 더 최적의 방법을 생각해냄. 이 과정에서 column pruning, predicate pushdown, query optimization들이 등장하는 것.
+- 한마디로 하자면: Lazy evaluation means Spark delays executing transformations until an action is triggered. This allows Spark to optimize the entire execution plan and avoid unnecessary computation.
+
+## Shuffling
+- 예를 들어서 groupby를 써서 무언가를 계산하고 싶다고 할 때, 같은 지역이 same executor에 모여 있는 게 아니라 다른 executor에 모여 있으면 같은 key의 데이터를 집계하기 위해서 partition 간의 데이터 or 부분 집계 결과를 재분배 해야함. 이거를 shuffling이라고 부름. This is very expensive operation, so as a data engineer/analytical engineer, reducing unnecesasry join, aggregation really important.
+
+## Partitioning
+| | Storage Partitioning | Spark Partitioning |
+|---|---|---|
+| 목적 | 불필요한 데이터 스캔 감소 | 효율적인 병렬 처리 |
+| 대상 | 저장된 데이터 파일 | 처리 중인 데이터 |
+| 예시 | `year=2026/month=12/` | `df.repartition(10)` |
+
+## PySpark
+
+- Python API for Apache Spark
+- Python을 사용하여 Spark의 distributed processing 기능을 활용.
+
+## Pandas vs PySpark
+
+- Pandas: Small-to-medium datasets, single-machine processing
+- PySpark: Large-scale datasets, distributed processing
+
+## Trade-offs
+
+- Spark는 scalability 측면에서 유리하지만,
+  cluster initialization, task scheduling,
+  data shuffling 등의 overhead가 발생할 수 있음.
+- Small datasets에서는 Pandas가 더 효율적일 수 있음.
